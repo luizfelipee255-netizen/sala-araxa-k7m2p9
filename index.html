@@ -118,6 +118,19 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   .conflict-card .cc-allow button{font-size:11px; border:1px solid var(--warn-ink); color:var(--warn-ink); background:#fff; border-radius:7px; padding:5px 10px; cursor:pointer;}
   .conflict-card .cc-allow button:hover{background:var(--warn-ink); color:#fff;}
   .periodo{white-space:nowrap; font-variant-numeric:tabular-nums;}
+  .periodo-edit{display:flex; align-items:center; gap:2px; white-space:nowrap;}
+  .periodo-input{width:78px; padding:5px 6px; border:1px solid var(--line); border-radius:7px; font-size:12px; background:#fff; color:var(--ink); color-scheme:light; font-variant-numeric:tabular-nums;}
+  .periodo-input:focus{outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent);}
+  .modal-overlay{display:none; position:fixed; inset:0; background:rgba(15,23,42,.45); align-items:center; justify-content:center; z-index:50; padding:16px;}
+  .modal-overlay.open{display:flex;}
+  .modal-box{background:#fff; border-radius:12px; padding:22px 24px; width:100%; max-width:480px; max-height:90vh; overflow-y:auto; box-shadow:0 20px 50px rgba(0,0,0,.25);}
+  .modal-box h2{margin:0 0 4px; font-size:18px;}
+  .modal-box form{display:flex; flex-direction:column; gap:12px;}
+  .modal-box label{display:flex; flex-direction:column; gap:4px; font-size:12.5px; font-weight:600; color:var(--muted);}
+  .modal-box input{font-weight:400; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font-size:13.5px; color:var(--ink); color-scheme:light;}
+  .modal-box input:focus{outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent);}
+  .form-row{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+  .modal-actions{display:flex; justify-content:flex-end; gap:10px; margin-top:4px;}
   .muted{color:var(--muted);}
   .dias{font-size:11px; color:var(--muted);}
   footer{margin-top:14px; font-size:12px; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;}
@@ -175,6 +188,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     <label><input type="checkbox" id="onlyFilled"> Só com ambiente</label>
     <label><input type="checkbox" id="hideEnded" checked> Ocultar turmas encerradas</label>
     <button class="btn ghost" id="btnClearFilters">Limpar filtros</button>
+    <button class="btn" id="btnNovaTurma">+ Nova turma</button>
     <div class="spacer"></div>
     <button class="btn primary" id="btnSave">💾 Salvar alterações</button>
     <span class="save-status" id="saveStatus"></span>
@@ -225,6 +239,51 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     <span id="footerCount"></span>
     <span>Os ambientes ficam salvos neste navegador automaticamente. Use "Exportar" para guardar um backup ou compartilhar com outra pessoa.</span>
   </footer>
+</div>
+<div class="modal-overlay" id="novaTurmaOverlay">
+  <div class="modal-box">
+    <h2>Nova turma</h2>
+    <p class="muted" style="margin:0 0 14px; font-size:13px;">Adiciona uma turma manualmente ao painel (não precisa estar no export do PesquisaTurma).</p>
+    <form id="novaTurmaForm">
+      <label>Código da turma
+        <input type="text" id="ntCodigo" placeholder="ex: 028.2026.0999" required>
+      </label>
+      <label>Curso / nome da turma
+        <input type="text" id="ntNome" placeholder="ex: TÉCNICO EM ENFERMAGEM" required>
+      </label>
+      <div class="form-row">
+        <label>Período início
+          <input type="text" id="ntPeriodoInicio" placeholder="dd/mm/aaaa" required>
+        </label>
+        <label>Período fim
+          <input type="text" id="ntPeriodoFim" placeholder="dd/mm/aaaa" required>
+        </label>
+      </div>
+      <div class="form-row">
+        <label>Horário início
+          <input type="text" id="ntHorarioInicio" placeholder="ex: 19:00" required>
+        </label>
+        <label>Horário fim
+          <input type="text" id="ntHorarioFim" placeholder="ex: 22:00" required>
+        </label>
+      </div>
+      <label>Dias da semana
+        <input type="text" id="ntDias" placeholder="ex: Seg Ter Qua Qui Sex" value="Seg Ter Qua Qui Sex">
+      </label>
+      <div class="form-row">
+        <label>Local
+          <input type="text" id="ntLocal" placeholder="ex: CEP Araxá" value="CEP Araxá">
+        </label>
+        <label>Área
+          <input type="text" id="ntArea" placeholder="ex: SAÚDE">
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="btnNovaTurmaCancelar">Cancelar</button>
+        <button type="submit" class="btn primary">Adicionar turma</button>
+      </div>
+    </form>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -353,6 +412,58 @@ function toggleTurnoException(docente){
   }catch(e){ /* sem conexão com o Firebase agora: a mudança local já foi aplicada */ }
 }
 
+// Datas editadas manualmente (ex: corrigir data final de uma turma sem reimportar a planilha)
+const TURMA_OV_KEY = 'disponibilidade_sala_turma_overrides_v1';
+let turmaOverrides = {}; // chave: codigo -> { periodo_inicio, periodo_fim }
+try{
+  const savedOv = localStorage.getItem(TURMA_OV_KEY);
+  if(savedOv) turmaOverrides = JSON.parse(savedOv);
+}catch(e){ turmaOverrides = {}; }
+function saveTurmaOverrides(){
+  try{ localStorage.setItem(TURMA_OV_KEY, JSON.stringify(turmaOverrides)); }catch(e){}
+}
+function setPeriodoOverride(codigo, periodo_inicio, periodo_fim){
+  turmaOverrides[codigo] = { periodo_inicio, periodo_fim };
+  saveTurmaOverrides();
+  try{
+    if(db){
+      db.collection('turma_overrides').doc(codigo).set({ periodo_inicio, periodo_fim }).catch(()=>{});
+    }
+  }catch(e){ /* sem conexão com o Firebase agora: a mudança local já foi aplicada */ }
+}
+
+// Turmas inseridas manualmente no painel (não vieram do export PesquisaTurma)
+const TURMA_EXTRA_KEY = 'disponibilidade_sala_turmas_extras_v1';
+let turmasExtras = {}; // chave: codigo -> objeto turma completo
+try{
+  const savedExtra = localStorage.getItem(TURMA_EXTRA_KEY);
+  if(savedExtra) turmasExtras = JSON.parse(savedExtra);
+}catch(e){ turmasExtras = {}; }
+function saveTurmasExtras(){
+  try{ localStorage.setItem(TURMA_EXTRA_KEY, JSON.stringify(turmasExtras)); }catch(e){}
+}
+function addTurmaExtra(obj){
+  turmasExtras[obj.codigo] = obj;
+  saveTurmasExtras();
+  try{
+    if(db){
+      db.collection('turmas_extras').doc(obj.codigo).set(obj).catch(()=>{});
+    }
+  }catch(e){ /* sem conexão com o Firebase agora: a mudança local já foi aplicada */ }
+}
+function removeTurmaExtra(codigo){
+  delete turmasExtras[codigo];
+  saveTurmasExtras();
+  delete turmaOverrides[codigo];
+  saveTurmaOverrides();
+  try{
+    if(db){
+      db.collection('turmas_extras').doc(codigo).delete().catch(()=>{});
+      db.collection('turma_overrides').doc(codigo).delete().catch(()=>{});
+    }
+  }catch(e){ /* sem conexão com o Firebase agora: a mudança local já foi aplicada */ }
+}
+
 // --- Colaboração ao vivo (opcional, via Firebase Firestore) ---
 // Preencha este objeto com a configuração do SEU projeto Firebase (gratuito) para
 // ativar a sincronização entre vários navegadores/pessoas. Deixe como está (com
@@ -408,6 +519,22 @@ async function initCollaboration(){
   await seedCollectionIfEmpty('docentes', docentes, 'value');
   await seedCollectionIfEmpty('exceptions_sala', exceptions, 'allowed');
   await seedCollectionIfEmpty('exceptions_docente', teacherExceptions, 'allowed');
+  try{
+    const snapOv = await db.collection('turma_overrides').get();
+    if(snapOv.empty && Object.keys(turmaOverrides).length > 0){
+      for(const [codigo, val] of Object.entries(turmaOverrides)){
+        await db.collection('turma_overrides').doc(codigo).set(val).catch(()=>{});
+      }
+    }
+  }catch(e){ /* sem permissão de leitura ainda ou erro de rede: segue sem semear */ }
+  try{
+    const snapExtra = await db.collection('turmas_extras').get();
+    if(snapExtra.empty && Object.keys(turmasExtras).length > 0){
+      for(const [codigo, obj] of Object.entries(turmasExtras)){
+        await db.collection('turmas_extras').doc(codigo).set(obj).catch(()=>{});
+      }
+    }
+  }catch(e){ /* sem permissão de leitura ainda ou erro de rede: segue sem semear */ }
   try{
     const snapTurno = await db.collection('exceptions_turno').get();
     if(snapTurno.empty && Object.keys(turnoExceptions).length > 0){
@@ -466,22 +593,45 @@ async function initCollaboration(){
     saveTurnoExceptions();
     refreshConflictsAndStats();
   });
+  db.collection('turma_overrides').onSnapshot(snap => {
+    const next = {};
+    snap.forEach(d => { next[d.id] = d.data(); });
+    turmaOverrides = next;
+    saveTurmaOverrides();
+    rebuildTurmas();
+    render();
+  });
+  db.collection('turmas_extras').onSnapshot(snap => {
+    const next = {};
+    snap.forEach(d => { next[d.id] = d.data(); });
+    turmasExtras = next;
+    saveTurmasExtras();
+    rebuildTurmas();
+    render();
+  });
 }
 initCollaboration();
 
-const turmas = RAW_TURMAS.map(r => {
-  const periodoInicioDate = parseDateBR(r.periodo_inicio);
-  const periodoFimDate = parseDateBR(r.periodo_fim);
+function buildTurma(r){
+  const ov = turmaOverrides[r.codigo];
+  const merged = ov ? { ...r, periodo_inicio: ov.periodo_inicio || r.periodo_inicio, periodo_fim: ov.periodo_fim || r.periodo_fim } : r;
+  const periodoInicioDate = parseDateBR(merged.periodo_inicio);
+  const periodoFimDate = parseDateBR(merged.periodo_fim);
   return {
-    ...r,
-    turno: turnoFromStart(r.horario_inicio),
+    ...merged,
+    turno: turnoFromStart(merged.horario_inicio),
     _pi: periodoInicioDate,
     _pf: periodoFimDate,
-    _hi: parseTimeToMinutes(r.horario_inicio),
-    _hf: parseTimeToMinutes(r.horario_fim),
+    _hi: parseTimeToMinutes(merged.horario_inicio),
+    _hf: parseTimeToMinutes(merged.horario_fim),
     ano: periodoInicioDate ? periodoInicioDate.getFullYear() : null,
   };
-});
+}
+let turmas = [];
+function rebuildTurmas(){
+  turmas = [...RAW_TURMAS, ...Object.values(turmasExtras)].map(buildTurma);
+}
+rebuildTurmas();
 
 function getAmbiente(codigo){
   return (ambientes[codigo] || '').trim();
@@ -871,10 +1021,64 @@ function render(){
 
     const tdTurma = document.createElement('td');
     tdTurma.innerHTML = `<span class="turma-code">${t.codigo}</span><span class="turma-name">${t.nome}</span>`;
+    if(turmasExtras[t.codigo]){
+      const delBtn = document.createElement('a');
+      delBtn.href = '#';
+      delBtn.className = 'allow-link';
+      delBtn.style.marginLeft = '6px';
+      delBtn.textContent = '(excluir)';
+      delBtn.title = 'Remove esta turma inserida manualmente';
+      delBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if(confirm(`Excluir a turma "${t.codigo}" inserida manualmente?`)){
+          removeTurmaExtra(t.codigo);
+          rebuildTurmas();
+          render();
+        }
+      });
+      tdTurma.appendChild(delBtn);
+    }
     tr.appendChild(tdTurma);
 
     const tdPeriodo = document.createElement('td');
-    tdPeriodo.innerHTML = `<div class="periodo">${t.periodo_inicio} <span class="muted">à</span> ${t.periodo_fim}</div>`;
+    const periodoWrap = document.createElement('div');
+    periodoWrap.className = 'periodo-edit';
+    const inputPi = document.createElement('input');
+    inputPi.type = 'text';
+    inputPi.className = 'periodo-input';
+    inputPi.placeholder = 'dd/mm/aaaa';
+    inputPi.value = t.periodo_inicio || '';
+    inputPi.size = 8;
+    const periodoSep = document.createElement('span');
+    periodoSep.className = 'muted';
+    periodoSep.textContent = ' à ';
+    const inputPf = document.createElement('input');
+    inputPf.type = 'text';
+    inputPf.className = 'periodo-input';
+    inputPf.placeholder = 'dd/mm/aaaa';
+    inputPf.value = t.periodo_fim || '';
+    inputPf.size = 8;
+    const commitPeriodo = () => {
+      const pi = inputPi.value.trim();
+      const pf = inputPf.value.trim();
+      const dateRe = /^\d{2}\/\d{2}\/\d{4}$/;
+      if(!dateRe.test(pi) || !dateRe.test(pf)){
+        showToast('Data inválida — use o formato dd/mm/aaaa');
+        return;
+      }
+      if(pi === t.periodo_inicio && pf === t.periodo_fim) return;
+      setPeriodoOverride(t.codigo, pi, pf);
+      rebuildTurmas();
+      render();
+    };
+    inputPi.addEventListener('blur', commitPeriodo);
+    inputPf.addEventListener('blur', commitPeriodo);
+    inputPi.addEventListener('keydown', (e) => { if(e.key === 'Enter') inputPi.blur(); });
+    inputPf.addEventListener('keydown', (e) => { if(e.key === 'Enter') inputPf.blur(); });
+    periodoWrap.appendChild(inputPi);
+    periodoWrap.appendChild(periodoSep);
+    periodoWrap.appendChild(inputPf);
+    tdPeriodo.appendChild(periodoWrap);
     tr.appendChild(tdPeriodo);
 
     const tdTurno = document.createElement('td');
@@ -1384,20 +1588,70 @@ document.getElementById('btnClear').addEventListener('click', () => {
       Object.keys(exceptions).forEach(k => db.collection('exceptions_sala').doc(k).delete().catch(()=>{}));
       Object.keys(teacherExceptions).forEach(k => db.collection('exceptions_docente').doc(k).delete().catch(()=>{}));
       Object.keys(turnoExceptions).forEach(k => db.collection('exceptions_turno').doc(safeDbKey(k)).delete().catch(()=>{}));
+      Object.keys(turmaOverrides).forEach(k => db.collection('turma_overrides').doc(k).delete().catch(()=>{}));
+      Object.keys(turmasExtras).forEach(k => db.collection('turmas_extras').doc(k).delete().catch(()=>{}));
     }
     ambientes = {};
     docentes = {};
     exceptions = {};
     teacherExceptions = {};
     turnoExceptions = {};
+    turmaOverrides = {};
+    turmasExtras = {};
     saveAmbientes();
     saveDocentes();
     saveExceptions();
     saveTeacherExceptions();
     saveTurnoExceptions();
+    saveTurmaOverrides();
+    saveTurmasExtras();
+    rebuildTurmas();
     render();
     showToast('Tudo limpo.');
   }
+});
+
+document.getElementById('btnNovaTurma').addEventListener('click', () => {
+  document.getElementById('novaTurmaForm').reset();
+  document.getElementById('ntDias').value = 'Seg Ter Qua Qui Sex';
+  document.getElementById('ntLocal').value = 'CEP Araxá';
+  document.getElementById('novaTurmaOverlay').classList.add('open');
+  document.getElementById('ntCodigo').focus();
+});
+document.getElementById('btnNovaTurmaCancelar').addEventListener('click', () => {
+  document.getElementById('novaTurmaOverlay').classList.remove('open');
+});
+document.getElementById('novaTurmaOverlay').addEventListener('click', (e) => {
+  if(e.target.id === 'novaTurmaOverlay') document.getElementById('novaTurmaOverlay').classList.remove('open');
+});
+document.getElementById('novaTurmaForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const dateRe = /^\d{2}\/\d{2}\/\d{4}$/;
+  const timeRe = /^\d{2}:\d{2}$/;
+  const codigo = document.getElementById('ntCodigo').value.trim();
+  const nome = document.getElementById('ntNome').value.trim();
+  const periodo_inicio = document.getElementById('ntPeriodoInicio').value.trim();
+  const periodo_fim = document.getElementById('ntPeriodoFim').value.trim();
+  const horario_inicio = document.getElementById('ntHorarioInicio').value.trim();
+  const horario_fim = document.getElementById('ntHorarioFim').value.trim();
+  const dias = document.getElementById('ntDias').value.trim();
+  const local = document.getElementById('ntLocal').value.trim();
+  const area = document.getElementById('ntArea').value.trim();
+
+  if(!codigo || !nome){ showToast('Preencha código e curso.'); return; }
+  if(turmas.some(t => t.codigo === codigo)){ showToast('Já existe uma turma com esse código.'); return; }
+  if(!dateRe.test(periodo_inicio) || !dateRe.test(periodo_fim)){ showToast('Datas inválidas — use o formato dd/mm/aaaa'); return; }
+  if(!timeRe.test(horario_inicio) || !timeRe.test(horario_fim)){ showToast('Horários inválidos — use o formato hh:mm'); return; }
+
+  addTurmaExtra({
+    codigo, nome, local: local || '—', status: 'Manual',
+    periodo_inicio, periodo_fim, horario_inicio, horario_fim,
+    dias: dias || '—', carga_horaria: '', area: area || '—',
+  });
+  rebuildTurmas();
+  render();
+  document.getElementById('novaTurmaOverlay').classList.remove('open');
+  showToast('Turma adicionada!' + (db ? ' Sincronizando para todos.' : ''));
 });
 
 populateFilters();
