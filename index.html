@@ -313,6 +313,13 @@ function turnoFromStart(hi){
   if(mins < 18*60) return 'Tarde';
   return 'Noite';
 }
+// Horário padrão de cada turno — usado quando o turno de uma turma é trocado manualmente,
+// para que o horário de início/fim acompanhe o novo turno escolhido.
+const TURNO_HORARIO_PADRAO = {
+  'Manhã': { horario_inicio: '08:00', horario_fim: '12:00' },
+  'Tarde': { horario_inicio: '13:30', horario_fim: '17:30' },
+  'Noite': { horario_inicio: '19:00', horario_fim: '22:00' },
+};
 
 let ambientes = {};
 try{
@@ -439,7 +446,10 @@ function setPeriodoOverride(codigo, periodo_inicio, periodo_fim){
   setTurmaOverride(codigo, { periodo_inicio, periodo_fim });
 }
 function setTurnoOverride(codigo, turno){
-  setTurmaOverride(codigo, { turno });
+  // Trocar o turno também atualiza o horário de início/fim para o padrão daquele turno,
+  // já que o turno é sempre derivado do horário de início da turma.
+  const horarios = TURNO_HORARIO_PADRAO[turno] || {};
+  setTurmaOverride(codigo, { turno, horario_inicio: horarios.horario_inicio, horario_fim: horarios.horario_fim });
 }
 function setDiasOverride(codigo, dias){
   setTurmaOverride(codigo, { dias });
@@ -632,12 +642,16 @@ function buildTurma(r){
     periodo_inicio: ov.periodo_inicio || r.periodo_inicio,
     periodo_fim: ov.periodo_fim || r.periodo_fim,
     dias: ov.dias || r.dias,
+    horario_inicio: ov.horario_inicio || r.horario_inicio,
+    horario_fim: ov.horario_fim || r.horario_fim,
   } : r;
   const periodoInicioDate = parseDateBR(merged.periodo_inicio);
   const periodoFimDate = parseDateBR(merged.periodo_fim);
   return {
     ...merged,
-    turno: (ov && ov.turno) || turnoFromStart(merged.horario_inicio),
+    // O turno é sempre derivado do horário de início, para nunca ficar inconsistente
+    // com o horário mostrado (trocar o turno já atualiza o horário acima).
+    turno: turnoFromStart(merged.horario_inicio),
     _pi: periodoInicioDate,
     _pf: periodoFimDate,
     _hi: parseTimeToMinutes(merged.horario_inicio),
