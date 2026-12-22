@@ -121,6 +121,10 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   .periodo-edit{display:flex; align-items:center; gap:2px; white-space:nowrap;}
   .periodo-input{width:78px; padding:5px 6px; border:1px solid var(--line); border-radius:7px; font-size:12px; background:#fff; color:var(--ink); color-scheme:light; font-variant-numeric:tabular-nums;}
   .periodo-input:focus{outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent);}
+  .turno-select{width:100%; max-width:110px; padding:5px 6px; border:1px solid var(--line); border-radius:7px; font-size:12px; background:#fff; color:var(--ink); color-scheme:light;}
+  .turno-select:focus{outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent);}
+  .dias-input{width:100%; min-width:120px; padding:5px 6px; border:1px solid var(--line); border-radius:7px; font-size:11.5px; background:#fff; color:var(--ink); color-scheme:light;}
+  .dias-input:focus{outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent);}
   .modal-overlay{display:none; position:fixed; inset:0; background:rgba(15,23,42,.45); align-items:center; justify-content:center; z-index:50; padding:16px;}
   .modal-overlay.open{display:flex;}
   .modal-box{background:#fff; border-radius:12px; padding:22px 24px; width:100%; max-width:480px; max-height:90vh; overflow-y:auto; box-shadow:0 20px 50px rgba(0,0,0,.25);}
@@ -412,9 +416,9 @@ function toggleTurnoException(docente){
   }catch(e){ /* sem conexão com o Firebase agora: a mudança local já foi aplicada */ }
 }
 
-// Datas editadas manualmente (ex: corrigir data final de uma turma sem reimportar a planilha)
+// Campos editados manualmente (ex: corrigir data final, turno ou dias de uma turma sem reimportar a planilha)
 const TURMA_OV_KEY = 'disponibilidade_sala_turma_overrides_v1';
-let turmaOverrides = {}; // chave: codigo -> { periodo_inicio, periodo_fim }
+let turmaOverrides = {}; // chave: codigo -> { periodo_inicio, periodo_fim, turno, dias }
 try{
   const savedOv = localStorage.getItem(TURMA_OV_KEY);
   if(savedOv) turmaOverrides = JSON.parse(savedOv);
@@ -422,14 +426,23 @@ try{
 function saveTurmaOverrides(){
   try{ localStorage.setItem(TURMA_OV_KEY, JSON.stringify(turmaOverrides)); }catch(e){}
 }
-function setPeriodoOverride(codigo, periodo_inicio, periodo_fim){
-  turmaOverrides[codigo] = { periodo_inicio, periodo_fim };
+function setTurmaOverride(codigo, fields){
+  turmaOverrides[codigo] = { ...(turmaOverrides[codigo] || {}), ...fields };
   saveTurmaOverrides();
   try{
     if(db){
-      db.collection('turma_overrides').doc(codigo).set({ periodo_inicio, periodo_fim }).catch(()=>{});
+      db.collection('turma_overrides').doc(codigo).set(turmaOverrides[codigo]).catch(()=>{});
     }
   }catch(e){ /* sem conexão com o Firebase agora: a mudança local já foi aplicada */ }
+}
+function setPeriodoOverride(codigo, periodo_inicio, periodo_fim){
+  setTurmaOverride(codigo, { periodo_inicio, periodo_fim });
+}
+function setTurnoOverride(codigo, turno){
+  setTurmaOverride(codigo, { turno });
+}
+function setDiasOverride(codigo, dias){
+  setTurmaOverride(codigo, { dias });
 }
 
 // Turmas inseridas manualmente no painel (não vieram do export PesquisaTurma)
@@ -614,12 +627,17 @@ initCollaboration();
 
 function buildTurma(r){
   const ov = turmaOverrides[r.codigo];
-  const merged = ov ? { ...r, periodo_inicio: ov.periodo_inicio || r.periodo_inicio, periodo_fim: ov.periodo_fim || r.periodo_fim } : r;
+  const merged = ov ? {
+    ...r,
+    periodo_inicio: ov.periodo_inicio || r.periodo_inicio,
+    periodo_fim: ov.periodo_fim || r.periodo_fim,
+    dias: ov.dias || r.dias,
+  } : r;
   const periodoInicioDate = parseDateBR(merged.periodo_inicio);
   const periodoFimDate = parseDateBR(merged.periodo_fim);
   return {
     ...merged,
-    turno: turnoFromStart(merged.horario_inicio),
+    turno: (ov && ov.turno) || turnoFromStart(merged.horario_inicio),
     _pi: periodoInicioDate,
     _pf: periodoFimDate,
     _hi: parseTimeToMinutes(merged.horario_inicio),
@@ -1082,11 +1100,52 @@ function render(){
     tr.appendChild(tdPeriodo);
 
     const tdTurno = document.createElement('td');
-    tdTurno.innerHTML = `<span class="badge ${turnoBadgeClass(t.turno)}">${t.turno}</span><div class="muted" style="margin-top:4px;font-size:11px;">${t.horario_inicio}–${t.horario_fim}</div>`;
+    const turnoSelect = document.createElement('select');
+    turnoSelect.className = 'turno-select';
+    ['Manhã','Tarde','Noite'].forEach(opt => {
+      const o = document.createElement('option');
+      o.value = opt;
+      o.textContent = opt;
+      if(t.turno === opt) o.selected = true;
+      turnoSelect.appendChild(o);
+    });
+    if(!['Manhã','Tarde','Noite'].includes(t.turno)){
+      const o = document.createElement('option');
+      o.value = t.turno;
+      o.textContent = t.turno;
+      o.selected = true;
+      turnoSelect.insertBefore(o, turnoSelect.firstChild);
+    }
+    turnoSelect.addEventListener('change', () => {
+      setTurnoOverride(t.codigo, turnoSelect.value);
+      rebuildTurmas();
+      render();
+    });
+    tdTurno.appendChild(turnoSelect);
+    const horarioNote = document.createElement('div');
+    horarioNote.className = 'muted';
+    horarioNote.style.marginTop = '4px';
+    horarioNote.style.fontSize = '11px';
+    horarioNote.textContent = `${t.horario_inicio}–${t.horario_fim}`;
+    tdTurno.appendChild(horarioNote);
     tr.appendChild(tdTurno);
 
     const tdDias = document.createElement('td');
-    tdDias.innerHTML = `<span class="dias">${t.dias || '—'}</span>`;
+    const diasInput = document.createElement('input');
+    diasInput.type = 'text';
+    diasInput.className = 'dias-input';
+    diasInput.placeholder = 'ex: Seg Ter Qua Qui Sex';
+    diasInput.value = t.dias || '';
+    const commitDias = () => {
+      const novoDias = diasInput.value.trim();
+      if(novoDias === (t.dias || '')) return;
+      setDiasOverride(t.codigo, novoDias);
+      rebuildTurmas();
+      render();
+    };
+    diasInput.addEventListener('blur', commitDias);
+    diasInput.addEventListener('keydown', (e) => { if(e.key === 'Enter') diasInput.blur(); });
+    tdDias.appendChild(diasInput);
     tr.appendChild(tdDias);
 
     const tdLocal = document.createElement('td');
